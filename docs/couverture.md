@@ -1,0 +1,21 @@
+| Name                            |    Stmts |     Miss |   Branch |   BrPart |   Cover |
+|-------------------------------- | -------: | -------: | -------: | -------: | ------: |
+| src\\agent\\\_\_init\_\_.py     |        4 |        0 |        0 |        0 |    100% |
+| src\\agent\\journal.py          |       29 |        0 |        4 |        0 |    100% |
+| src\\agent\\llm.py              |       18 |        0 |        0 |        0 |    100% |
+| src\\agent\\loop.py             |       59 |        0 |       10 |        0 |    100% |
+| src\\demo.py                    |       26 |        0 |        6 |        0 |    100% |
+| src\\ingestion\\\_\_init\_\_.py |        3 |        0 |        0 |        0 |    100% |
+| src\\ingestion\\chunker.py      |       59 |        0 |       28 |        2 |     98% |
+| src\\ingestion\\loader.py       |       24 |        0 |        6 |        0 |    100% |
+| src\\main.py                    |       66 |        1 |       14 |        1 |     98% |
+| src\\rag\\\_\_init\_\_.py       |        4 |        0 |        0 |        0 |    100% |
+| src\\rag\\embedder.py           |        6 |        0 |        0 |        0 |    100% |
+| src\\rag\\retriever.py          |       17 |        0 |        4 |        0 |    100% |
+| src\\rag\\store.py              |       24 |        0 |        4 |        0 |    100% |
+| src\\settings.py                |       24 |        0 |        0 |        0 |    100% |
+| src\\tools\\\_\_init\_\_.py     |        4 |        0 |        0 |        0 |    100% |
+| src\\tools\\definitions.py      |       27 |        0 |        2 |        0 |    100% |
+| src\\tools\\registry.py         |       50 |        1 |        8 |        0 |     98% |
+| src\\tools\\tickets.py          |       30 |        0 |        2 |        0 |    100% |
+| **TOTAL**                       |  **474** |    **2** |   **88** |    **3** | **99%** |
