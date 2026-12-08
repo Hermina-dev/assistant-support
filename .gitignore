@@ -1,0 +1,31 @@
+# Environnements virtuels
+.venv/
+venv/
+
+# Secrets
+.env
+
+# Données générées (index vectoriel, base des tickets)
+data/index/
+data/*.db
+
+# Journaux d'exécution (seul le journal des démonstrations est versionné)
+logs/*
+!logs/.gitkeep
+!logs/demo.jsonl
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Tests
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Préparation du rendu (hors dépôt)
+A_FAIRE.md
+rendu/

@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assistant-support"
+version = "1.0.0"
+description = "Assistant agentique de support technique sur la documentation FastAPI"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "chromadb>=1.5",
+    "openai>=1.40",
+    "pydantic>=2.7",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=6.1",
+]
+
+[project.scripts]
+assistant = "main:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["demo", "main", "settings"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = [
+    "--cov=src",
+    "--cov-report=term-missing",
+    "--cov-report=markdown:docs/couverture.md",
+    "--cov-fail-under=70",
+]
+
+[tool.coverage.run]
+branch = true
