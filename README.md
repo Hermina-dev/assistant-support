@@ -39,7 +39,7 @@ question ──► Agent ──► LLM (tool calling) ──► réponse
   taille (1 000 caractères, chevauchement de 150), coupe de préférence entre deux paragraphes.
 - **Recherche** : embeddings locaux `all-MiniLM-L6-v2` (ONNX, fournis par Chroma, sans clé
   d'API), similarité cosinus dans Chroma.
-- **LLM** : n'importe quelle API compatible OpenAI (Mistral, OpenAI, Ollama…), choisie dans
+- **LLM** : n'importe quelle API compatible OpenAI (Groq, Mistral, OpenAI, Ollama…), choisie dans
   `.env`, sans changer le code.
 - **Orchestration** : boucle de décision écrite à la main (`src/agent/loop.py`), sans
   framework.
@@ -80,6 +80,7 @@ Puis renseigner au minimum la clé du LLM. Toutes les variables sont documentée
 | `LLM_API_KEY` | vide | Clé d'API (inutile avec Ollama) |
 | `LLM_MODEL` | `mistral-small-latest` | Modèle utilisé (il doit gérer le tool calling) |
 | `LLM_TIMEOUT_SECONDS` | `60` | Délai maximal d'un appel au LLM |
+| `LLM_MAX_RETRIES` | `3` | Nouveaux essais après un quota dépassé (429) ou une erreur passagère |
 | `CORPUS_DIR` / `INDEX_DIR` | `data/corpus` / `data/index` | Corpus et index vectoriel |
 | `TICKETS_DB` | `data/tickets.db` | Base SQLite des tickets |
 | `LOG_FILE` | `logs/agent.jsonl` | Journal des étapes de l'agent |
@@ -87,6 +88,10 @@ Puis renseigner au minimum la clé du LLM. Toutes les variables sont documentée
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `1000` / `150` | Découpage, en caractères |
 | `MAX_ITERATIONS` | `5` | Plafond de la boucle de décision par question |
 | `MAX_TURNS` | `10` | Tours de conversation gardés en mémoire |
+
+`.env.example` est prêt pour Groq (`LLM_BASE_URL=https://api.groq.com/openai/v1`,
+`LLM_MODEL=openai/gpt-oss-120b`) : il ne reste qu'à renseigner `LLM_API_KEY`. Les valeurs de
+Mistral et d'OpenAI y figurent en commentaire.
 
 Exemple avec un modèle local : `LLM_BASE_URL=http://localhost:11434/v1`,
 `LLM_API_KEY=ollama`, `LLM_MODEL=qwen3` après `ollama pull qwen3`.
@@ -138,9 +143,9 @@ résultat.
 | Risque | Parade |
 | --- | --- |
 | Demande hors périmètre | Le prompt système ([`prompts/system_prompt.md`](prompts/system_prompt.md)) limite l'assistant à FastAPI et aux tickets et impose un refus sans appel d'outil |
-| Arguments invalides | Validation Pydantic stricte (types, bornes, valeurs permises, champs inconnus refusés) ; l'erreur détaillée est renvoyée au LLM, qui peut corriger ; rien n'est écrit en base |
+| Arguments invalides | Validation Pydantic stricte (types, bornes, valeurs permises, champs inconnus refusés) ; l'erreur détaillée est renvoyée au LLM, qui peut corriger ; rien n'est écrit en base. Si le fournisseur refuse lui-même l'appel contre le schéma (Groq le fait), ce refus est aussi renvoyé au LLM (`appel_outil_refuse`) au lieu de passer pour une panne |
 | Outil en échec | Toute exception d'outil devient une observation `{"statut": "erreur", ...}` : l'agent l'explique et la session continue |
-| LLM indisponible | Les erreurs d'API (réseau, délai, 5xx, authentification) donnent un message de secours ; la question suivante est traitée normalement |
+| LLM indisponible | Après `LLM_MAX_RETRIES` nouveaux essais (quota dépassé, erreur passagère), les erreurs d'API (réseau, délai, 5xx, authentification) donnent un message de secours ; la question suivante est traitée normalement |
 | Boucle infinie | Nombre d'itérations plafonné |
 | Réponse inventée | Le prompt impose de s'appuyer sur les passages, de citer les sources et de dire quand la documentation ne répond pas |
 
@@ -155,6 +160,7 @@ par `session`) :
 | `llm` | `iteration`, `outils_demandes`, `texte`, `duree_ms` |
 | `outil` | `iteration`, `outil`, `arguments`, `statut`, `resultat` (tronqué à 800 caractères), `duree_ms` |
 | `erreur_llm` | `iteration`, `erreur`, `duree_ms` |
+| `appel_outil_refuse` | `iteration`, `erreur` (refus du fournisseur, renvoyé au LLM) |
 | `reponse` / `reponse_secours` / `plafond_atteint` | `iteration`, `contenu` |
 
 Tous portent `horodatage`, `session` et `evenement`.
@@ -166,7 +172,110 @@ configuré dans `.env`. Le journal complet est versionné dans
 [`logs/demo.jsonl`](logs/demo.jsonl).
 
 <!-- DEMOS:DEBUT -->
-_À générer avec `assistant demo` une fois la clé du LLM renseignée dans `.env`._
+### Démonstration 1 — Question sur la documentation, création puis suivi d'un ticket (mémoire de session)
+
+**Utilisateur :** Comment rendre un paramètre de requête optionnel avec FastAPI ?
+
+**Assistant :** Pour rendre un paramètre de requête optionnel, il suffit de lui donner une valeur par défaut `None` (et d’utiliser un type qui accepte `None`, par ex. `str | None` ou `Optional[str]`). FastAPI détecte alors que le paramètre n’est pas requis :
+
+```python
+from fastapi import FastAPI
+from typing import Optional
+
+app = FastAPI()
+
+@app.get("/items/")
+def read_items(q: Optional[str] = None):
+    # q sera None si le client ne le fournit pas
+    return {"q": q}
+```
+
+Dans cet exemple :
+
+* `q` est déclaré comme `Optional[str]` (ou `str | None` en Python 3.10+).  
+* La valeur par défaut `= None` indique à FastAPI que le paramètre est optionnel ; il sera alors `None` lorsqu’il n’est pas présent dans la requête.
+
+Cette approche est décrite dans la documentation : « by setting their default to `None` » [source : query-params.md] et « FastAPI will know that the value of `q` is not required because of the default value `= None` » [source : query-params-str-validations.md].
+
+**Utilisateur :** Ouvre un ticket de priorité haute pour qu'on ajoute cet exemple à notre wiki interne.
+
+**Assistant :** Le ticket a bien été créé :
+
+- **Numéro** : 1  
+- **Titre** : Ajouter exemple de paramètre de requête optionnel au wiki interne  
+- **Priorité** : haute  
+- **Statut** : ouvert  
+
+Vous pouvez suivre son évolution ou le mettre à jour si besoin.
+
+**Utilisateur :** Où en est ce ticket ?
+
+**Assistant :** Le ticket **#1** est toujours **ouvert**. Aucun changement n’a encore été enregistré depuis sa création. Vous pouvez le suivre ou le mettre à jour si nécessaire.
+
+<details><summary>Trace de logs (session <code>7cf9dc94</code>)</summary>
+
+```json
+{"horodatage": "2026-12-09T15:42:21.992", "session": "7cf9dc94", "evenement": "question", "contenu": "Comment rendre un paramètre de requête optionnel avec FastAPI ?"}
+{"horodatage": "2026-12-09T15:42:22.454", "session": "7cf9dc94", "evenement": "llm", "iteration": 1, "outils_demandes": ["rechercher_documentation"], "texte": null, "duree_ms": 461.4}
+{"horodatage": "2026-12-09T15:42:22.905", "session": "7cf9dc94", "evenement": "outil", "iteration": 1, "outil": "rechercher_documentation", "arguments": {"k": 4, "requete": "FastAPI optional query parameter"}, "statut": "ok", "resultat": "{\"statut\": \"ok\", \"resultat\": {\"passages\": [{\"source\": \"query-params.md\", \"section\": \"Query Parameters > Optional parameters\", \"texte\": \"The same way, you can declare optional query parameters, by setting their default to `None`:\\n\\nIn this case, the function parameter `q` will be optional, and will be `None` by default.\\n\\nAlso notice that **FastAPI** is smart enough to notice that the path parameter `item_id` is a path parameter and `q` is not, so, it's a query parameter.\", \"score\": 0.838}, {\"source\": \"query-params-str-validations.md\", \"section\": \"Query Parameters and String Validations\", \"texte\": \"**FastAPI** allows you to declare additional information and validation for your parameters.\\n\\nLet's take this application as example:\\n\\nThe query parameter `q` is of type `str | None`, that …", "duree_ms": 450.7}
+{"horodatage": "2026-12-09T15:42:24.146", "session": "7cf9dc94", "evenement": "llm", "iteration": 2, "outils_demandes": [], "texte": "Pour rendre un paramètre de requête optionnel, il suffit de lui donner une valeur par défaut `None` (et d’utiliser un type qui accepte `None`, par ex. `str | None` ou `Optional[str]`). FastAPI détecte alors que le paramètre n’est pas requis :\n\n```python\nfrom fastapi import FastAPI\nfrom typing import Optional\n\napp = FastAPI()\n\n@app.get(\"/items/\")\ndef read_items(q: Optional[str] = None):\n    # q sera None si le client ne le fournit pas\n    return {\"q\": q}\n```\n\nDans cet exemple :\n\n* `q` est déclaré comme `Optional[str]` (ou `str | None` en Python 3.10+).  \n* La valeur par défaut `= None` indique à FastAPI que le paramètre est optionnel ; il sera alors `None` lorsqu’il n’est pas présent dans la requête.\n\nCette approche est décrite dans la documentation : « by setting their default to `None` » [source : query-params.md] et « FastAPI will know that the value of `q` is not required because of the default value `= None` » [source : query-params-str-validations.md].", "duree_ms": 1213.5}
+{"horodatage": "2026-12-09T15:42:24.146", "session": "7cf9dc94", "evenement": "reponse", "iteration": 2, "contenu": "Pour rendre un paramètre de requête optionnel, il suffit de lui donner une valeur par défaut `None` (et d’utiliser un type qui accepte `None`, par ex. `str | None` ou `Optional[str]`). FastAPI détecte alors que le paramètre n’est pas requis :\n\n```python\nfrom fastapi import FastAPI\nfrom typing import Optional\n\napp = FastAPI()\n\n@app.get(\"/items/\")\ndef read_items(q: Optional[str] = None):\n    # q sera None si le client ne le fournit pas\n    return {\"q\": q}\n```\n\nDans cet exemple :\n\n* `q` est déclaré comme `Optional[str]` (ou `str | None` en Python 3.10+).  \n* La valeur par défaut `= None` indique à FastAPI que le paramètre est optionnel ; il sera alors `None` lorsqu’il n’est pas présent dans la requête.\n\nCette approche est décrite dans la documentation : « by setting their default to `None` » [source : query-params.md] et « FastAPI will know that the value of `q` is not required because of the default value `= None` » [source : query-params-str-validations.md]."}
+{"horodatage": "2026-12-09T15:42:24.147", "session": "7cf9dc94", "evenement": "question", "contenu": "Ouvre un ticket de priorité haute pour qu'on ajoute cet exemple à notre wiki interne."}
+{"horodatage": "2026-12-09T15:42:24.659", "session": "7cf9dc94", "evenement": "llm", "iteration": 1, "outils_demandes": ["creer_ticket"], "texte": null, "duree_ms": 512.2}
+{"horodatage": "2026-12-09T15:42:24.702", "session": "7cf9dc94", "evenement": "outil", "iteration": 1, "outil": "creer_ticket", "arguments": {"description": "Demande d'ajouter un exemple de paramètre de requête optionnel dans FastAPI au wiki interne. L'exemple doit montrer comment déclarer un paramètre de type Optional[str] avec une valeur par défaut None, incluant le code Python illustratif. Priorité élevée pour mise à jour rapide du documentation interne.", "priorite": "haute", "titre": "Ajouter exemple de paramètre de requête optionnel au wiki interne"}, "statut": "ok", "resultat": {"statut": "ok", "resultat": {"id": 1, "titre": "Ajouter exemple de paramètre de requête optionnel au wiki interne", "description": "Demande d'ajouter un exemple de paramètre de requête optionnel dans FastAPI au wiki interne. L'exemple doit montrer comment déclarer un paramètre de type Optional[str] avec une valeur par défaut None, incluant le code Python illustratif. Priorité élevée pour mise à jour rapide du documentation interne.", "priorite": "haute", "statut": "ouvert", "cree_le": "2026-12-09T15:42:24"}}, "duree_ms": 41.8}
+{"horodatage": "2026-12-09T15:42:25.279", "session": "7cf9dc94", "evenement": "llm", "iteration": 2, "outils_demandes": [], "texte": "Le ticket a bien été créé :\n\n- **Numéro** : 1  \n- **Titre** : Ajouter exemple de paramètre de requête optionnel au wiki interne  \n- **Priorité** : haute  \n- **Statut** : ouvert  \n\nVous pouvez suivre son évolution ou le mettre à jour si besoin.", "duree_ms": 577.2}
+{"horodatage": "2026-12-09T15:42:25.280", "session": "7cf9dc94", "evenement": "reponse", "iteration": 2, "contenu": "Le ticket a bien été créé :\n\n- **Numéro** : 1  \n- **Titre** : Ajouter exemple de paramètre de requête optionnel au wiki interne  \n- **Priorité** : haute  \n- **Statut** : ouvert  \n\nVous pouvez suivre son évolution ou le mettre à jour si besoin."}
+{"horodatage": "2026-12-09T15:42:25.280", "session": "7cf9dc94", "evenement": "question", "contenu": "Où en est ce ticket ?"}
+{"horodatage": "2026-12-09T15:42:25.692", "session": "7cf9dc94", "evenement": "llm", "iteration": 1, "outils_demandes": ["consulter_ticket"], "texte": null, "duree_ms": 411.4}
+{"horodatage": "2026-12-09T15:42:25.693", "session": "7cf9dc94", "evenement": "outil", "iteration": 1, "outil": "consulter_ticket", "arguments": {"ticket_id": 1}, "statut": "ok", "resultat": {"statut": "ok", "resultat": {"id": 1, "titre": "Ajouter exemple de paramètre de requête optionnel au wiki interne", "description": "Demande d'ajouter un exemple de paramètre de requête optionnel dans FastAPI au wiki interne. L'exemple doit montrer comment déclarer un paramètre de type Optional[str] avec une valeur par défaut None, incluant le code Python illustratif. Priorité élevée pour mise à jour rapide du documentation interne.", "priorite": "haute", "statut": "ouvert", "cree_le": "2026-12-09T15:42:24"}}, "duree_ms": 0.9}
+{"horodatage": "2026-12-09T15:42:25.972", "session": "7cf9dc94", "evenement": "llm", "iteration": 2, "outils_demandes": [], "texte": "Le ticket **#1** est toujours **ouvert**. Aucun changement n’a encore été enregistré depuis sa création. Vous pouvez le suivre ou le mettre à jour si nécessaire.", "duree_ms": 278.2}
+{"horodatage": "2026-12-09T15:42:25.972", "session": "7cf9dc94", "evenement": "reponse", "iteration": 2, "contenu": "Le ticket **#1** est toujours **ouvert**. Aucun changement n’a encore été enregistré depuis sa création. Vous pouvez le suivre ou le mettre à jour si nécessaire."}
+```
+
+</details>
+
+### Démonstration 2 — Demande hors périmètre
+
+**Utilisateur :** Donne-moi une recette de blanquette de veau.
+
+**Assistant :** Je ne traite que les questions techniques sur FastAPI et la gestion de tickets de support. Je ne peux donc pas fournir de recette de cuisine.
+
+<details><summary>Trace de logs (session <code>74ff5c60</code>)</summary>
+
+```json
+{"horodatage": "2026-12-09T15:42:26.010", "session": "74ff5c60", "evenement": "question", "contenu": "Donne-moi une recette de blanquette de veau."}
+{"horodatage": "2026-12-09T15:42:26.475", "session": "74ff5c60", "evenement": "llm", "iteration": 1, "outils_demandes": [], "texte": "Je ne traite que les questions techniques sur FastAPI et la gestion de tickets de support. Je ne peux donc pas fournir de recette de cuisine.", "duree_ms": 463.8}
+{"horodatage": "2026-12-09T15:42:26.475", "session": "74ff5c60", "evenement": "reponse", "iteration": 1, "contenu": "Je ne traite que les questions techniques sur FastAPI et la gestion de tickets de support. Je ne peux donc pas fournir de recette de cuisine."}
+```
+
+</details>
+
+### Démonstration 3 — Erreur d'outil et argument invalide
+
+**Utilisateur :** Quel est l'état du ticket 9999 ?
+
+**Assistant :** Le ticket n° 9999 n’existe pas. Vérifiez le numéro du ticket ou indiquez‑moi si vous souhaitez ouvrir un nouveau ticket de support.
+
+**Utilisateur :** Crée alors un ticket intitulé exactement « CORS », priorité normale : la page sur les CORS ne dit pas comment autoriser tous les domaines.
+
+**Assistant :** Le titre que vous avez indiqué (« CORS ») ne respecte pas la contrainte minimale de 5 caractères requise pour créer un ticket.  
+Pouvez‑vous préciser un titre un peu plus long (par exemple : « CORS – autoriser tous les domaines ») ?
+
+<details><summary>Trace de logs (session <code>8feacd49</code>)</summary>
+
+```json
+{"horodatage": "2026-12-09T15:42:26.513", "session": "8feacd49", "evenement": "question", "contenu": "Quel est l'état du ticket 9999 ?"}
+{"horodatage": "2026-12-09T15:42:26.921", "session": "8feacd49", "evenement": "llm", "iteration": 1, "outils_demandes": ["consulter_ticket"], "texte": null, "duree_ms": 406.9}
+{"horodatage": "2026-12-09T15:42:26.922", "session": "8feacd49", "evenement": "outil", "iteration": 1, "outil": "consulter_ticket", "arguments": {"ticket_id": 9999}, "statut": "erreur", "resultat": {"statut": "erreur", "erreur": "Le ticket n°9999 n'existe pas."}, "duree_ms": 0.6}
+{"horodatage": "2026-12-09T15:42:32.290", "session": "8feacd49", "evenement": "llm", "iteration": 2, "outils_demandes": [], "texte": "Le ticket n° 9999 n’existe pas. Vérifiez le numéro du ticket ou indiquez‑moi si vous souhaitez ouvrir un nouveau ticket de support.", "duree_ms": 5367.7}
+{"horodatage": "2026-12-09T15:42:32.290", "session": "8feacd49", "evenement": "reponse", "iteration": 2, "contenu": "Le ticket n° 9999 n’existe pas. Vérifiez le numéro du ticket ou indiquez‑moi si vous souhaitez ouvrir un nouveau ticket de support."}
+{"horodatage": "2026-12-09T15:42:32.290", "session": "8feacd49", "evenement": "question", "contenu": "Crée alors un ticket intitulé exactement « CORS », priorité normale : la page sur les CORS ne dit pas comment autoriser tous les domaines."}
+{"horodatage": "2026-12-09T15:42:40.916", "session": "8feacd49", "evenement": "appel_outil_refuse", "iteration": 1, "erreur": "Tool call validation failed: tool call validation failed: parameters for tool creer_ticket did not match schema: errors: [`/titre`: minLength: got 4, want 5]"}
+{"horodatage": "2026-12-09T15:42:51.379", "session": "8feacd49", "evenement": "llm", "iteration": 2, "outils_demandes": [], "texte": "Le titre que vous avez indiqué (« CORS ») ne respecte pas la contrainte minimale de 5 caractères requise pour créer un ticket.  \nPouvez‑vous préciser un titre un peu plus long (par exemple : « CORS – autoriser tous les domaines ») ?", "duree_ms": 10462.8}
+{"horodatage": "2026-12-09T15:42:51.379", "session": "8feacd49", "evenement": "reponse", "iteration": 2, "contenu": "Le titre que vous avez indiqué (« CORS ») ne respecte pas la contrainte minimale de 5 caractères requise pour créer un ticket.  \nPouvez‑vous préciser un titre un peu plus long (par exemple : « CORS – autoriser tous les domaines ») ?"}
+```
+
+</details>
 <!-- DEMOS:FIN -->
 
 ## Tests (module A5)
@@ -175,7 +284,7 @@ _À générer avec `assistant demo` une fois la clé du LLM renseignée dans `.e
 pytest
 ```
 
-Cette seule commande lance les 88 tests unitaires et d'intégration (LLM simulé, sans
+Cette seule commande lance les 91 tests unitaires et d'intégration (LLM simulé, sans
 réseau), affiche la couverture et échoue sous 70 %. Couverture actuelle de `src/` : **99 %**.
 
 - Stratégie : [`docs/strategie-tests.md`](docs/strategie-tests.md)

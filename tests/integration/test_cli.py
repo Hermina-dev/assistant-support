@@ -77,11 +77,16 @@ def demo_replies():
         tool_call("consulter_ticket", {"ticket_id": 9999}),
         answer("Le ticket n°9999 n'existe pas."),
         tool_call("creer_ticket", {
-            "titre": "Documenter les CORS",
+            "titre": "CORS",
             "description": "Autoriser tous les domaines n'est pas expliqué.",
-            "priorite": "urgentissime",
+            "priorite": "normale",
         }),
-        answer("« urgentissime » n'existe pas : basse, normale, haute ou critique ?"),
+        tool_call("creer_ticket", {
+            "titre": "CORS : autoriser tous les domaines",
+            "description": "Autoriser tous les domaines n'est pas expliqué.",
+            "priorite": "normale",
+        }),
+        answer("Le titre était trop court : ticket n°2 créé sous un titre complété."),
     ]
 
 

@@ -20,8 +20,8 @@ CONVERSATIONS = [
         "Erreur d'outil et argument invalide",
         [
             "Quel est l'état du ticket 9999 ?",
-            "Crée alors un ticket de priorité « urgentissime » : la page sur les CORS "
-            "ne dit pas comment autoriser tous les domaines.",
+            "Crée alors un ticket intitulé exactement « CORS », priorité normale : la page "
+            "sur les CORS ne dit pas comment autoriser tous les domaines.",
         ],
     ),
 ]
