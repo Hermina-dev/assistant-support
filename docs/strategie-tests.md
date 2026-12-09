@@ -38,9 +38,9 @@ Chroma et SQLite ne sont **pas** simulés : ils tournent dans le dossier tempora
 | `ingestion/chunker.py` | `test_chunker.py` (12) | Titres de section hiérarchiques, `#` de code ignorés, taille maximale, chevauchement, couverture complète du texte, coupe sur paragraphe, paramètres invalides, identifiants uniques |
 | `rag/` | `test_rag.py` (8) | Pertinence du premier passage, limite `k`, requête vide, index vide, reconstruction de l'index |
 | `tools/` | `test_tools.py` (27) | Les trois outils un par un : cas nominal, valeurs par défaut, arguments invalides sans écriture en base, ticket introuvable, outil inconnu, JSON illisible, panne inattendue, schémas JSON exposés au LLM |
-| `agent/llm.py` | `test_llm.py` (7) | Réponse finale, appels d'outils, quatre types de panne d'API, configuration du client |
+| `agent/llm.py` | `test_llm.py` (9) | Réponse finale, appels d'outils, quatre types de panne d'API, appel d'outil refusé par le fournisseur distingué d'une panne, configuration du client (délai, nouveaux essais) |
 | `agent/journal.py`, `agent/loop.py`, `settings.py` | `test_journal_settings.py` (8) | Une ligne JSON par étape, filtrage par session, troncature, fenêtre de mémoire par tours complets, lecture de l'environnement et du prompt |
-| Agent complet | `integration/test_agent.py` (13) | Réponse appuyée sur la recherche, contenu des logs, mémoire sur plusieurs tours, fenêtre de mémoire, refus hors périmètre, boucle bornée, appels multiples, cas d'erreur |
+| Agent complet | `integration/test_agent.py` (14) | Réponse appuyée sur la recherche, contenu des logs, mémoire sur plusieurs tours, fenêtre de mémoire, refus hors périmètre, boucle bornée, appels multiples, cas d'erreur, appel refusé par le fournisseur renvoyé au LLM |
 | Ligne de commande | `integration/test_cli.py` (9) | `ingest`, `search`, `chat` (saisie simulée, arrêt propre), `demo` (README et logs générés), commande inconnue |
 
 ## 5. Cas d'erreur exigés
@@ -48,14 +48,14 @@ Chroma et SQLite ne sont **pas** simulés : ils tournent dans le dossier tempora
 | Cas | Tests | Comportement attendu |
 | --- | --- | --- |
 | Outil en échec | `test_tool_failure_does_not_stop_the_agent`, `test_unexpected_tool_crash_does_not_stop_the_agent`, `test_registry_turns_an_unexpected_tool_crash_into_an_error` | L'erreur devient une observation `{"statut": "erreur", ...}` transmise au LLM, l'étape est journalisée en erreur, l'agent répond |
-| Argument invalide | `test_invalid_argument_is_reported_to_the_llm_which_corrects_it`, `test_create_ticket_tool_rejects_invalid_arguments_without_writing`, `test_search_tool_rejects_invalid_arguments`, `test_get_ticket_tool_rejects_invalid_ids` | La validation Pydantic refuse l'appel, rien n'est écrit, le LLM reçoit le détail et peut corriger |
+| Argument invalide | `test_invalid_argument_is_reported_to_the_llm_which_corrects_it`, `test_create_ticket_tool_rejects_invalid_arguments_without_writing`, `test_search_tool_rejects_invalid_arguments`, `test_get_ticket_tool_rejects_invalid_ids`, `test_tool_call_rejected_by_the_provider_is_fed_back_to_the_llm`, `test_tool_call_rejected_by_the_provider_is_not_an_outage` | La validation Pydantic refuse l'appel, rien n'est écrit, le LLM reçoit le détail et peut corriger. Un refus du fournisseur (Groq valide aussi les arguments) suit le même chemin : il est renvoyé au LLM, journalisé `appel_outil_refuse`, et n'est pas traité comme une panne |
 | LLM indisponible | `test_llm_unavailable_gives_a_fallback_answer_and_the_session_goes_on`, `test_llm_unavailable_after_a_tool_call`, `test_chat_turns_api_failures_into_llm_unavailable` | Message de secours, événement `erreur_llm` journalisé, la session reste utilisable à la question suivante |
 
 ## 6. Hors périmètre
 
 - La **qualité** des réponses d'un vrai LLM : elle n'est pas déterministe ; elle est observée dans les démonstrations.
 - Le modèle d'embedding ONNX lui-même : on ne teste que l'adaptateur `LocalEmbedder`.
-- La disponibilité des fournisseurs (Mistral, OpenAI, Ollama).
+- La disponibilité des fournisseurs (Groq, Mistral, OpenAI, Ollama).
 
 ## 7. Outils
 
@@ -69,11 +69,11 @@ Chroma et SQLite ne sont **pas** simulés : ils tournent dans le dossier tempora
 pytest
 ```
 
-Cette commande lance les 88 tests, affiche la couverture ligne à ligne, écrit le rapport dans
+Cette commande lance les 91 tests, affiche la couverture ligne à ligne, écrit le rapport dans
 [`docs/couverture.md`](couverture.md) et **échoue si la couverture de `src/` passe sous 70 %**
 (`--cov-fail-under=70`).
 
 ## 9. Résultats
 
-Au 09/12/2026 : **88 tests réussis, couverture de `src/` à 99 %** (lignes et branches),
+Au 09/12/2026 : **91 tests réussis, couverture de `src/` à 99 %** (lignes et branches),
 détail dans [`docs/couverture.md`](couverture.md).

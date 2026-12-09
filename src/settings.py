@@ -17,6 +17,7 @@ class Settings:
         self.llm_api_key = os.getenv("LLM_API_KEY", "")
         self.llm_model = os.getenv("LLM_MODEL", "mistral-small-latest")
         self.llm_timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
+        self.llm_max_retries = int(os.getenv("LLM_MAX_RETRIES", "3"))
         self.corpus_dir = project_path("CORPUS_DIR", "data/corpus")
         self.index_dir = project_path("INDEX_DIR", "data/index")
         self.tickets_db = project_path("TICKETS_DB", "data/tickets.db")

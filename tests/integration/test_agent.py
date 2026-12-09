@@ -1,6 +1,6 @@
 """L'agent complet (outils réels, Chroma et SQLite temporaires) piloté par un LLM simulé."""
 
-from agent import LIMIT_MESSAGE, UNAVAILABLE_MESSAGE
+from agent import LIMIT_MESSAGE, UNAVAILABLE_MESSAGE, InvalidToolCallError
 from fakes import answer, tool_call, tool_messages, unavailable
 from rag import Retriever
 from tools import TicketStore
@@ -176,6 +176,29 @@ def test_invalid_argument_is_reported_to_the_llm_which_corrects_it(make_agent, i
     store = TicketStore(indexed_settings.tickets_db)
     assert store.get(1)["priorite"] == "critique"
     assert reply == "Ticket n°1 créé en priorité critique."
+
+
+def test_tool_call_rejected_by_the_provider_is_fed_back_to_the_llm(make_agent, indexed_settings):
+    ticket = {
+        "titre": "CORS : autoriser tous les domaines",
+        "description": "La page CORS ne dit pas comment autoriser tous les domaines.",
+    }
+    agent, llm = make_agent([
+        InvalidToolCallError("/titre : minLength: got 4, want 5"),
+        tool_call("creer_ticket", ticket),
+        answer("Ticket n°1 créé avec un titre complété."),
+    ])
+
+    reply = agent.ask("Crée un ticket intitulé « CORS ».")
+
+    feedback = llm.calls[1]["messages"][-1]
+    assert feedback["role"] == "system"
+    assert "minLength" in feedback["content"]
+    assert TicketStore(indexed_settings.tickets_db).get(1)["titre"] == ticket["titre"]
+    assert reply == "Ticket n°1 créé avec un titre complété."
+    assert events(agent) == [
+        "question", "appel_outil_refuse", "llm", "outil", "llm", "reponse",
+    ]
 
 
 def test_llm_unavailable_gives_a_fallback_answer_and_the_session_goes_on(make_agent):

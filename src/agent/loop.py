@@ -2,8 +2,12 @@ import json
 import time
 
 from .journal import readable_arguments, shorten
-from .llm import LLMUnavailableError
+from .llm import InvalidToolCallError, LLMUnavailableError
 
+REJECTED_CALL_FEEDBACK = (
+    "Ton dernier appel d'outil a été refusé avant exécution : {error}. "
+    "Corrige les arguments et rappelle l'outil, ou explique le problème à l'utilisateur."
+)
 UNAVAILABLE_MESSAGE = (
     "Le service de génération de réponses est indisponible pour le moment. "
     "Réessayez dans quelques instants."
@@ -56,9 +60,13 @@ class Agent:
         self.history.append({"role": "user", "content": question})
         self.journal.write("question", contenu=question)
         for iteration in range(1, self.max_iterations + 1):
-            reply = self._call_llm(iteration)
-            if reply is None:
+            try:
+                reply = self._call_llm(iteration)
+            except LLMUnavailableError:
                 return self._finish(UNAVAILABLE_MESSAGE, iteration, "reponse_secours")
+            except InvalidToolCallError as error:
+                self._report_rejected_call(error, iteration)
+                continue
             if not reply["tool_calls"]:
                 return self._finish(reply["content"] or "", iteration, "reponse")
             self.history.append(assistant_message(reply))
@@ -79,7 +87,7 @@ class Agent:
             self.journal.write(
                 "erreur_llm", iteration=iteration, erreur=str(error), duree_ms=elapsed_ms(start)
             )
-            return None
+            raise
         self.journal.write(
             "llm",
             iteration=iteration,
@@ -106,6 +114,12 @@ class Agent:
             "tool_call_id": call["id"],
             "content": json.dumps(result, ensure_ascii=False, default=str),
         })
+
+    def _report_rejected_call(self, error, iteration):
+        self.journal.write("appel_outil_refuse", iteration=iteration, erreur=str(error))
+        self.history.append(
+            {"role": "system", "content": REJECTED_CALL_FEEDBACK.format(error=error)}
+        )
 
     def _finish(self, answer, iteration, event):
         self.history.append({"role": "assistant", "content": answer})
